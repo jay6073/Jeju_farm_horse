@@ -6,6 +6,8 @@
 
 [정합성 수정 v2] 위수탁마는 예외: 대시보드에서는 '실제 사육 중인 두수'를 보여주는
 것이 목적이므로, entrustment 상태='위탁중'인 두수만 센다 (위탁종료는 제외).
+[입사예정 분리] 상태가 '위탁중'이어도 입사일이 오늘보다 뒤면 아직 입사 전이므로 제외한다
+(entrustment_service.is_in_care — 보유현황 화면과 같은 기준).
 - entrustment 테이블 전체 두수(위탁중+위탁종료)가 필요하면 entrustment_service의
   통계 함수(get_statistics_by_year 등)를 별도로 참고할 것.
 
@@ -19,10 +21,13 @@ from services import entrustment_service
 
 
 def get_species_counts(repository: HorseRepository) -> dict[str, int]:
-    """마종별 두수. 위수탁마만 entrustment '위탁중' 두수로 덮어쓰고, 나머지는 상태='정상' 기준."""
+    """마종별 두수. 위수탁마만 entrustment '위탁중'이면서 입사 완료(입사일 ≤ 오늘)인
+    두수로 덮어쓰고, 나머지는 상태='정상' 기준."""
     counts = repository.count_active_by_species()
-    counts["위수탁마"] = len(
-        entrustment_service.list_horses(status=STATUS_ENTRUSTED)   # ← status 인자 추가
+    counts["위수탁마"] = sum(
+        1
+        for h in entrustment_service.list_horses(status=STATUS_ENTRUSTED)
+        if entrustment_service.is_in_care(h.status, h.farm_in_date)
     )
     return counts
 

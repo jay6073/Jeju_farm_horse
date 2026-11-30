@@ -17,8 +17,11 @@ from ui.theme import CARD_CLASSES, empty_state, status_badge
 
 _repo = HorseRepository()
 
+_PENDING_ENTRY_LABEL = "입사예정"  # 위탁중이지만 입사일이 오늘보다 뒤 (DB 상태값 아님, 화면 구분용)
+
 _ENTRUSTMENT_BADGE_STYLE = {
     "위탁중": "bg-blue-100 text-blue-700",
+    _PENDING_ENTRY_LABEL: "bg-amber-100 text-amber-700",
     "위탁종료": "bg-gray-200 text-gray-600",
 }
 
@@ -37,6 +40,15 @@ async def dashboard_page() -> None:
 
         entrustment_horses = await run.io_bound(entrustment_service.list_horses, None)
         entrustment_status_map = {h.horse_id: h.status for h in entrustment_horses}
+        # 위탁중이라도 입사일이 오늘보다 뒤면 '입사예정' — 보유 두수에서 제외한다.
+        pending_entry_ids = {
+            h.horse_id for h in entrustment_horses
+            if entrustment_service.is_pending_entry(h.status, h.farm_in_date)
+        }
+        in_care_ids = {
+            h.horse_id for h in entrustment_horses
+            if entrustment_service.is_in_care(h.status, h.farm_in_date)
+        }
 
         unverified_ids = set(
             await run.io_bound(entrustment_service.list_unverified_ended_horses)
@@ -47,9 +59,9 @@ async def dashboard_page() -> None:
 
         def _in_headcount(h) -> bool:
             """counts(마종별 카드)에 포함되는 보유마인지 판정 — get_species_counts()와 동일 기준.
-            위수탁마는 위탁중만, 나머지 마종은 상태='정상'만 포함."""
+            위수탁마는 위탁중 중 입사 완료(입사일 ≤ 오늘)만, 나머지 마종은 상태='정상'만 포함."""
             if h.마종 == "위수탁마":
-                return entrustment_status_map.get(h.마번) == STATUS_ENTRUSTED
+                return h.마번 in in_care_ids
             return h.상태 == STATUS_NORMAL
 
         def _matches_filter(h) -> bool:
@@ -62,6 +74,10 @@ async def dashboard_page() -> None:
             if ftype == "entrustment":
                 if fvalue == "미확인":
                     return h.마번 in unverified_ids
+                if fvalue == STATUS_ENTRUSTED:
+                    return h.마번 in in_care_ids
+                if fvalue == _PENDING_ENTRY_LABEL:
+                    return h.마번 in pending_entry_ids
                 return entrustment_status_map.get(h.마번) == fvalue
             return True
 
@@ -104,9 +120,16 @@ async def dashboard_page() -> None:
             with entrustment_row:
                 _render_count_card(
                     "위탁중",
-                    kpis["status_counts"].get("위탁중", 0),
+                    kpis["in_care_count"],
                     highlight=selected_filter == {"type": "entrustment", "value": "위탁중"},
                     on_click=lambda: select_filter("entrustment", "위탁중"),
+                )
+                _render_count_card(
+                    _PENDING_ENTRY_LABEL,
+                    kpis["pending_entry_count"],
+                    highlight=selected_filter
+                    == {"type": "entrustment", "value": _PENDING_ENTRY_LABEL},
+                    on_click=lambda: select_filter("entrustment", _PENDING_ENTRY_LABEL),
                 )
                 _render_count_card(
                     "위탁종료",
@@ -179,6 +202,8 @@ async def dashboard_page() -> None:
                                         "text-xs text-gray-400"
                                     )
                             entrustment_status = entrustment_status_map.get(h.마번)
+                            if h.마번 in pending_entry_ids:
+                                entrustment_status = _PENDING_ENTRY_LABEL
                             with ui.row().classes("w-20"):
                                 if entrustment_status:
                                     style = _ENTRUSTMENT_BADGE_STYLE.get(

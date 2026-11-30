@@ -104,6 +104,25 @@ def _coerce_date(value: Any) -> Optional[date]:
         return None
 
 
+def is_pending_entry(status: Optional[str], farm_in_date: Any, as_of: Optional[date] = None) -> bool:
+    """
+    입사예정 판정: 상태가 '위탁중'이지만 입사일이 기준일(기본 오늘)보다 뒤인 계약.
+    보유현황(holding_status_service.is_held_as_of)과 같은 기준 — 입사 당일부터 보유로 본다.
+    """
+    if status != STATUS_ENTRUSTED:
+        return False
+    in_d = _coerce_date(farm_in_date)
+    return in_d is not None and in_d > (as_of or date.today())
+
+
+def is_in_care(status: Optional[str], farm_in_date: Any, as_of: Optional[date] = None) -> bool:
+    """
+    실제 사육 중(보유) 판정: 상태가 '위탁중'이고 입사일이 기준일 이전·당일이거나 비어 있는 계약.
+    입사일이 비어 있는 기존 계약은 보유로 센다.
+    """
+    return status == STATUS_ENTRUSTED and not is_pending_entry(status, farm_in_date, as_of)
+
+
 def format_entrustment_span(farm_in_date: Any, farm_out_date: Any) -> str:
     """
     명단 조회/엑셀용 위탁기간 표시 문구.

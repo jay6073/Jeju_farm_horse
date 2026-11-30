@@ -63,9 +63,17 @@ def overview_kpis() -> dict[str, Any]:
         STATUS_ENTRUSTED: 0,
         STATUS_ENDED: 0,
     }
+    # status_counts는 DB 상태값 그대로(계약 건수). 대시보드 카드는 아래 두 값을 쓴다:
+    # in_care_count(위탁중 중 입사 완료) + pending_entry_count(위탁중 중 입사일 > 오늘)
+    in_care_count = 0
+    pending_entry_count = 0
     total_entrustment_fee = 0
     for h in horses:
         status_counts[h.get("status")] = status_counts.get(h.get("status"), 0) + 1
+        if entrustment_service.is_pending_entry(h.get("status"), h.get("farm_in_date")):
+            pending_entry_count += 1
+        elif entrustment_service.is_in_care(h.get("status"), h.get("farm_in_date")):
+            in_care_count += 1
         if h.get("entrustment_fee"):
             total_entrustment_fee += h["entrustment_fee"]
 
@@ -85,6 +93,8 @@ def overview_kpis() -> dict[str, Any]:
     return {
         "total_horses": total_horses,
         "status_counts": status_counts,
+        "in_care_count": in_care_count,
+        "pending_entry_count": pending_entry_count,
         "total_entrustment_fee": total_entrustment_fee,
         "total_auctions": total_auctions,
         "final_auction_count": final_auction_count,
