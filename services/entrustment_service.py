@@ -86,6 +86,39 @@ def compute_entrustment_period(
     months = max(months, 0)
     return f"{months}개월"
 
+
+def _coerce_date(value: Any) -> Optional[date]:
+    """date/datetime/'YYYY-MM-DD' 문자열을 date로 변환한다. 변환할 수 없으면 None."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def format_entrustment_span(farm_in_date: Any, farm_out_date: Any) -> str:
+    """
+    명단 조회/엑셀용 위탁기간 표시 문구.
+    - 입사일·퇴사일 모두 있음: "2024-03-01 ~ 2025-02-28 (11개월)"
+    - 퇴사일 없음(위탁중):     "2024-03-01 ~ 현재 (8개월)"  (오늘 기준)
+    - 입사일 없음:             퇴사일만 있으면 "~ 2025-02-28", 둘 다 없으면 ""
+    """
+    in_d = _coerce_date(farm_in_date)
+    out_d = _coerce_date(farm_out_date)
+    if in_d is None:
+        return f"~ {out_d.isoformat()}" if out_d else ""
+    end_label = out_d.isoformat() if out_d else "현재"
+    months = compute_entrustment_period(in_d, out_d or date.today())
+    return f"{in_d.isoformat()} ~ {end_label} ({months})"
+
 _A_STATUS_ENTRUSTMENT_ENDED = "위수탁종료"
 
 
@@ -150,7 +183,7 @@ def register_horse(raw: dict[str, Any], overwrite: bool = False) -> Horse:
 
     if not raw.get("entrustment_period"):
         raw["entrustment_period"] = compute_entrustment_period(
-            raw.get("farm_in_date"), raw.get("farm_out_date")
+            _coerce_date(raw.get("farm_in_date")), _coerce_date(raw.get("farm_out_date"))
         )
 
     if not raw.get("status"):
@@ -194,6 +227,17 @@ def update_horse_fields(horse_id: str, fields: dict[str, Any]) -> None:
     horse_id = normalize_horse_number(horse_id)
     if not repository.horse_exists(horse_id):
         raise EntrustmentServiceError(f"마번 {horse_id}에 해당하는 위탁 계약을 찾을 수 없습니다.")
+
+    fields = dict(fields)  # 원본 훼손 방지
+    # 입사일/퇴사일이 바뀌면 저장된 위탁기간(개월 수)도 함께 다시 계산한다.
+    if "farm_in_date" in fields or "farm_out_date" in fields:
+        current = repository.get_horse(horse_id) or {}
+        in_d = _coerce_date(fields.get("farm_in_date", current.get("farm_in_date")))
+        out_d = _coerce_date(fields.get("farm_out_date", current.get("farm_out_date")))
+        if in_d and out_d and out_d < in_d:
+            raise EntrustmentServiceError("퇴사일은 입사일보다 빠를 수 없습니다.")
+        fields["entrustment_period"] = compute_entrustment_period(in_d, out_d)
+
     repository.update_horse(horse_id, fields)
 
     updated = repository.get_horse(horse_id)
@@ -414,6 +458,7 @@ _YEAR_LIST_EXPORT_COLUMNS = [
     ("목장명", "farm_name"),
     ("입사일", "farm_in_date"),
     ("퇴사일", "farm_out_date"),
+    ("위탁기간", "_entrustment_span"),  # 저장 컬럼이 아닌 계산 열 (format_entrustment_span)
     ("위탁비", "entrustment_fee"),
 ]
 
@@ -453,6 +498,9 @@ def export_horse_list(horses: list[Horse], sheet_title: str = "위수탁마") ->
     date_keys = {"birth_date", "farm_in_date", "farm_out_date"}
     for h in horses:
         data = h.model_dump()
+        data["_entrustment_span"] = format_entrustment_span(
+            data.get("farm_in_date"), data.get("farm_out_date")
+        )
         row = []
         for _, key in _YEAR_LIST_EXPORT_COLUMNS:
             value = data.get(key)
@@ -461,8 +509,10 @@ def export_horse_list(horses: list[Horse], sheet_title: str = "위수탁마") ->
             row.append(value if value is not None else "")
         ws.append(row)
 
-    for i in range(1, len(headers) + 1):
-        ws.column_dimensions[get_column_letter(i)].width = 14
+    for i, (_, key) in enumerate(_YEAR_LIST_EXPORT_COLUMNS, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = (
+            32 if key == "_entrustment_span" else 14
+        )
 
     buf = io.BytesIO()
     wb.save(buf)

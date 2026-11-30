@@ -12,10 +12,14 @@ from datetime import date
 
 from nicegui import events, run, ui
 
-from config.constants import HORSE_STATUS_OPTIONS
+from config.constants import HORSE_STATUS_OPTIONS, SEX_OPTIONS
 from services import annual_report_service, entrustment_service, entrustment_import_service
 from services.annual_report_service import ReportPreview, ReportScope
-from services.entrustment_service import EntrustmentServiceError, a_horse_exists
+from services.entrustment_service import (
+    EntrustmentServiceError,
+    a_horse_exists,
+    format_entrustment_span,
+)
 from ui.nav import render_nav
 from ui.theme import CARD_CLASSES, empty_state
 
@@ -64,6 +68,10 @@ def _build_register_section() -> None:
     with ui.column().classes("w-full max-w-2xl gap-3"):
         horse_id_input = ui.input(label="마번 (7자리)").classes("w-full")
         name_input = ui.input(label="마명").classes("w-full")   # 추가
+        sex_select = ui.select(
+            options=SEX_OPTIONS, label="성별 (선택)", clearable=True
+        ).classes("w-full")
+        sire_input = ui.input(label="부마명 (선택)").classes("w-full")
         applicant_input = ui.input(label="신청인").classes("w-full")
         farm_name_input = ui.input(label="목장명").classes("w-full")
         farm_in_input = ui.input(label="입사일").props("type=date").classes("w-full")
@@ -74,6 +82,8 @@ def _build_register_section() -> None:
         def reset_form() -> None:
             horse_id_input.value = ""
             name_input.value = ""   # 추가
+            sex_select.value = None
+            sire_input.value = ""
             applicant_input.value = ""
             farm_name_input.value = ""
             farm_in_input.value = ""
@@ -92,6 +102,8 @@ def _build_register_section() -> None:
             raw = {
                 "horse_id": horse_id_input.value,
                 "horse_name": name_input.value,                # 추가
+                "sex": sex_select.value or None,
+                "sire_name": (sire_input.value or "").strip() or None,
                 "applicant_name": applicant_input.value or None,
                 "farm_name": farm_name_input.value or None,
                 "farm_in_date": farm_in_input.value or None,
@@ -170,6 +182,12 @@ def _format_year_list_date(value) -> str:
     return text[:10] if text else "-"
 
 
+def _format_date_input(value) -> str:
+    """type=date 입력란용 'YYYY-MM-DD' 문자열. 값이 없으면 빈 문자열."""
+    text = _format_year_list_date(value)
+    return "" if text == "-" else text
+
+
 def _format_year_list_fee(value) -> str:
     if value is None:
         return "-"
@@ -244,7 +262,7 @@ def _build_year_list_section() -> None:
                         return
 
                     with ui.card().classes(CARD_CLASSES + " p-4 overflow-x-auto"):
-                        with ui.column().classes("min-w-[1100px]"):
+                        with ui.column().classes("min-w-[1360px]"):
                             with ui.row().classes(
                                 "w-full flex-nowrap text-xs text-gray-400 font-medium "
                                 "bg-gray-50 rounded-t-md px-2 py-1 -mt-4 -mx-4 mb-2"
@@ -258,6 +276,7 @@ def _build_year_list_section() -> None:
                                 ui.label("목장명").classes("w-32 shrink-0")
                                 ui.label("입사일").classes("w-28 shrink-0")
                                 ui.label("퇴사일").classes("w-28 shrink-0")
+                                ui.label("위탁기간").classes("w-64 shrink-0")
                                 ui.label("위탁비").classes("w-28 shrink-0 text-right")
 
                             for h in horses:
@@ -290,6 +309,10 @@ def _build_year_list_section() -> None:
                                     ui.label(_format_year_list_date(h.farm_out_date)).classes(
                                         "w-28 shrink-0"
                                     )
+                                    ui.label(
+                                        format_entrustment_span(h.farm_in_date, h.farm_out_date)
+                                        or "-"
+                                    ).classes("w-64 shrink-0 whitespace-nowrap")
                                     ui.label(_format_year_list_fee(h.entrustment_fee)).classes(
                                         "w-28 shrink-0 text-right"
                                     )
@@ -331,11 +354,23 @@ def _build_year_list_section() -> None:
 def _open_edit_dialog(horse, on_done) -> None:
     with ui.dialog() as dialog, ui.card().classes("w-96"):
         ui.label(f"위탁 계약 수정 (마번 {horse.horse_id})").classes("text-sm font-medium")
+        # 엑셀 등으로 들어온 값(예: "거 (2021-01-15)")이 선택지에 없어도 기존 값이 지워지지 않도록 포함
+        sex_options = list(SEX_OPTIONS)
+        if horse.sex and horse.sex not in sex_options:
+            sex_options.append(horse.sex)
+        sex_select = ui.select(
+            options=sex_options, value=horse.sex or None, label="성별", clearable=True
+        ).classes("w-full")
+        sire_input = ui.input(label="부마명", value=horse.sire_name or "").classes("w-full")
         applicant_input = ui.input(label="신청인", value=horse.applicant_name or "").classes("w-full")
         farm_name_input = ui.input(label="목장명", value=horse.farm_name or "").classes("w-full")
+        farm_in_input = ui.input(
+            label="입사일",
+            value=_format_date_input(horse.farm_in_date),
+        ).props("type=date").classes("w-full")
         farm_out_input = ui.input(
             label="퇴사일",
-            value=str(horse.farm_out_date) if horse.farm_out_date else "",
+            value=_format_date_input(horse.farm_out_date),
         ).props("type=date").classes("w-full")
         fee_input = ui.number(label="위탁비", value=horse.entrustment_fee).classes("w-full")
         status_edit_select = ui.select(
@@ -344,8 +379,11 @@ def _open_edit_dialog(horse, on_done) -> None:
 
         async def on_confirm() -> None:
             fields = {
+                "sex": sex_select.value or None,
+                "sire_name": (sire_input.value or "").strip() or None,
                 "applicant_name": applicant_input.value or None,
                 "farm_name": farm_name_input.value or None,
+                "farm_in_date": farm_in_input.value or None,
                 "farm_out_date": farm_out_input.value or None,
                 "entrustment_fee": int(fee_input.value) if fee_input.value else None,
                 "status": status_edit_select.value,
