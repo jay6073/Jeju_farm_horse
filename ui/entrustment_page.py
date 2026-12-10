@@ -71,6 +71,7 @@ def _build_register_section() -> None:
         sex_select = ui.select(
             options=SEX_OPTIONS, label="성별 (선택)", clearable=True
         ).classes("w-full")
+        birth_input = ui.input(label="출생일 (선택)").props("type=date").classes("w-full")
         sire_input = ui.input(label="부마명 (선택)").classes("w-full")
         applicant_input = ui.input(label="신청인").classes("w-full")
         farm_name_input = ui.input(label="목장명").classes("w-full")
@@ -83,6 +84,7 @@ def _build_register_section() -> None:
             horse_id_input.value = ""
             name_input.value = ""   # 추가
             sex_select.value = None
+            birth_input.value = ""
             sire_input.value = ""
             applicant_input.value = ""
             farm_name_input.value = ""
@@ -103,6 +105,7 @@ def _build_register_section() -> None:
                 "horse_id": horse_id_input.value,
                 "horse_name": name_input.value,                # 추가
                 "sex": sex_select.value or None,
+                "birth_date": birth_input.value or None,
                 "sire_name": (sire_input.value or "").strip() or None,
                 "applicant_name": applicant_input.value or None,
                 "farm_name": farm_name_input.value or None,
@@ -361,6 +364,10 @@ def _open_edit_dialog(horse, on_done) -> None:
         sex_select = ui.select(
             options=sex_options, value=horse.sex or None, label="성별", clearable=True
         ).classes("w-full")
+        birth_input = ui.input(
+            label="출생일",
+            value=_format_date_input(horse.birth_date),
+        ).props("type=date").classes("w-full")
         sire_input = ui.input(label="부마명", value=horse.sire_name or "").classes("w-full")
         applicant_input = ui.input(label="신청인", value=horse.applicant_name or "").classes("w-full")
         farm_name_input = ui.input(label="목장명", value=horse.farm_name or "").classes("w-full")
@@ -380,6 +387,7 @@ def _open_edit_dialog(horse, on_done) -> None:
         async def on_confirm() -> None:
             fields = {
                 "sex": sex_select.value or None,
+                "birth_date": birth_input.value or None,
                 "sire_name": (sire_input.value or "").strip() or None,
                 "applicant_name": applicant_input.value or None,
                 "farm_name": farm_name_input.value or None,

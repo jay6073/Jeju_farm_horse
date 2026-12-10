@@ -160,6 +160,18 @@ def _sync_a_horse_status(horse_id: str, entrustment_status: str, farm_out_date) 
 # ── 등록/수정 ────────────────────────────────────────────────────────
 
 
+def _validate_birth_date(birth_value: Any, farm_in_value: Any) -> None:
+    """출생일은 오늘 이후이거나 입사일보다 늦을 수 없다. 값이 없으면 검사하지 않는다."""
+    birth = _coerce_date(birth_value)
+    if birth is None:
+        return
+    if birth > date.today():
+        raise EntrustmentServiceError("출생일은 오늘 이후 날짜일 수 없습니다.")
+    farm_in = _coerce_date(farm_in_value)
+    if farm_in and birth > farm_in:
+        raise EntrustmentServiceError("출생일은 입사일보다 늦을 수 없습니다.")
+
+
 def register_horse(raw: dict[str, Any], overwrite: bool = False) -> Horse:
     """
     신규 위탁 계약 등록. raw는 UI 폼에서 넘어온 dict.
@@ -178,6 +190,7 @@ def register_horse(raw: dict[str, Any], overwrite: bool = False) -> Horse:
         raise EntrustmentServiceError("마번은 필수입니다.")
     horse_id = normalize_horse_number(horse_id)
     raw["horse_id"] = horse_id
+    _validate_birth_date(raw.get("birth_date"), raw.get("farm_in_date"))
 
     horse_name = raw.pop("horse_name", None)  # entrustment 테이블 필드가 아니므로 미리 분리
 
@@ -256,6 +269,14 @@ def update_horse_fields(horse_id: str, fields: dict[str, Any]) -> None:
         if in_d and out_d and out_d < in_d:
             raise EntrustmentServiceError("퇴사일은 입사일보다 빠를 수 없습니다.")
         fields["entrustment_period"] = compute_entrustment_period(in_d, out_d)
+
+    # 출생일 또는 입사일이 바뀌면 출생일이 오늘·입사일보다 늦지 않은지 확인한다.
+    if "birth_date" in fields or "farm_in_date" in fields:
+        current = repository.get_horse(horse_id) or {}
+        _validate_birth_date(
+            fields.get("birth_date", current.get("birth_date")),
+            fields.get("farm_in_date", current.get("farm_in_date")),
+        )
 
     repository.update_horse(horse_id, fields)
 
