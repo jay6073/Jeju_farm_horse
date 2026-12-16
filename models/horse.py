@@ -88,6 +88,28 @@ def get_breed_label(code: Optional[str]) -> str:
         return "-"
     return HORSE_BREED_CODES.get(code, f"{code}(확인필요)")
 
+def normalize_entry_date(value) -> Optional[date]:
+    """입사일을 date로 정리한다. 빈 값은 None. 형식이 틀리면 ValueError."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value).strip()[:10])
+    except ValueError as e:
+        raise ValueError(
+            f"입사일 형식이 올바르지 않습니다: {value!r} (YYYY-MM-DD)"
+        ) from e
+
+
+def validate_entry_date(value: Optional[date]) -> None:
+    """쓰기 시점 검증: 입사일은 오늘 이후일 수 없다. (DB 조회 시에는 검사하지 않는다)"""
+    if value is not None and value > date.today():
+        raise ValueError(f"입사일은 오늘 이후 날짜일 수 없습니다: {value.isoformat()}")
+
+
 @dataclass
 class Horse:
     """
@@ -112,6 +134,9 @@ class Horse:
     보험가입금액: Optional[int] = None
     보험료: Optional[int] = None
     관리파트: Optional[str] = None  # 추가
+    # 목장 입사일(보유 시작일). 위수탁마를 제외한 마종의 보유현황 판정에 사용한다.
+    # 위수탁마는 entrustment.farm_in_date를 쓴다. None이면 기준일과 무관하게 보유로 본다.
+    입사일: Optional[date] = None
 
     def __post_init__(self) -> None:
         if not self.마명 or not self.마명.strip():
@@ -133,6 +158,8 @@ class Horse:
             raise ValueError("정상이 아닌 상태는 상태발생일자가 반드시 필요합니다.")
         if self.상태 == STATUS_NORMAL and self.상태발생일자:
             raise ValueError("상태가 정상인 경우 상태발생일자는 비어 있어야 합니다.")
+
+        self.입사일 = normalize_entry_date(self.입사일)
 
         self.마명 = self.마명.strip()
         self.마번 = normalize_horse_number(self.마번)

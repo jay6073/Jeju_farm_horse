@@ -19,7 +19,9 @@ from models.horse import (
     HORSE_SPECIES,
     TRANSFERABLE_SPECIES,
     TRANSFER_TARGET_SPECIES,
+    normalize_entry_date,
     normalize_status,
+    validate_entry_date,
 )
 
 DATABASE_URL = os.environ["DATABASE_URL"]
@@ -83,6 +85,7 @@ def _validate_horse(horse: Horse) -> None:
     if not horse.마종:
         raise ValueError("마종은 필수입니다.")
     normalize_status(horse.상태)
+    validate_entry_date(horse.입사일)
 
 
 def init_db() -> None:
@@ -131,6 +134,10 @@ def init_db() -> None:
                 )
                 cur.execute(
                     "ALTER TABLE horses ADD COLUMN IF NOT EXISTS 관리파트 TEXT;"
+                )
+                # 목장 입사일 (보유현황 판정용). scripts/ddl_horses_entry_date.sql 과 동일.
+                cur.execute(
+                    "ALTER TABLE horses ADD COLUMN IF NOT EXISTS 입사일 DATE;"
                 )
                 duty_parts_sql = ", ".join(f"'{p}'" for p in HORSE_DUTY_PARTS)
                 cur.execute(
@@ -187,6 +194,7 @@ def _row_to_horse(row: dict) -> Horse:
         보험가입금액=row.get("보험가입금액"),
         보험료=row.get("보험료"),
         관리파트=row.get("관리파트"),  # 추가
+        입사일=row.get("입사일"),
     )
 
 
@@ -207,11 +215,14 @@ class HorseRepository:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
-                    INSERT INTO horses (마번, 마명, 마종, 품종코드, 상태, 상태발생일자)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO horses (마번, 마명, 마종, 품종코드, 상태, 상태발생일자, 입사일)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     RETURNING id
                     """,
-                    (horse.마번, horse.마명, horse.마종, horse.품종코드, horse.상태, horse.상태발생일자),
+                    (
+                        horse.마번, horse.마명, horse.마종, horse.품종코드,
+                        horse.상태, horse.상태발생일자, horse.입사일,
+                    ),
                 )
                 return cur.fetchone()["id"]
 
@@ -242,8 +253,11 @@ class HorseRepository:
             v_pumjong = _escape_copy_value(h.품종코드)
             v_sangtae = _escape_copy_value(h.상태)
             v_ilja = _escape_copy_value(h.상태발생일자)
+            v_ipsa = _escape_copy_value(h.입사일.isoformat() if h.입사일 else None)
 
-            buffer.write(f"{v_mabeon}\t{v_mamyeong}\t{v_majong}\t{v_pumjong}\t{v_sangtae}\t{v_ilja}\n")
+            buffer.write(
+                f"{v_mabeon}\t{v_mamyeong}\t{v_majong}\t{v_pumjong}\t{v_sangtae}\t{v_ilja}\t{v_ipsa}\n"
+            )
 
         buffer.seek(0)
 
@@ -251,7 +265,7 @@ class HorseRepository:
             with conn.cursor() as cur:
                 try:
                     with cur.copy(
-                        "COPY horses (마번, 마명, 마종, 품종코드, 상태, 상태발생일자) FROM STDIN"
+                        "COPY horses (마번, 마명, 마종, 품종코드, 상태, 상태발생일자, 입사일) FROM STDIN"
                     ) as copy_op:
                         copy_op.write(buffer.getvalue())
                 except Exception as db_err:
@@ -396,6 +410,28 @@ class HorseRepository:
                 "WHERE id = %s",
                 (도입가, 보험가입금액, 보험료, horse_id),
             )
+
+    def update_entry_date_bulk(self, horse_ids: list[int], 입사일) -> int:
+        """
+        선택한 말들의 입사일을 일괄 수정한다.
+        None/빈 값이면 비운다(기준일과 무관하게 보유로 판정).
+        위수탁마는 위탁 계약의 입사일을 쓰므로 대상에서 제외한다.
+        """
+        if not horse_ids:
+            return 0
+        value = normalize_entry_date(입사일)
+        validate_entry_date(value)
+        with _get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE horses
+                    SET 입사일 = %s
+                    WHERE id = ANY(%s) AND 마종 <> '위수탁마'
+                    """,
+                    (value, horse_ids),
+                )
+                return cur.rowcount
 
     def update_species_bulk(self, horse_ids: list[int], 마종: str) -> int:
         """
