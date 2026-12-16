@@ -11,14 +11,22 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
+from datetime import date
 from typing import Optional
 
 import pandas as pd
 
-from models.horse import HORSE_SPECIES, Horse, normalize_horse_number
+from models.horse import (
+    HORSE_SPECIES,
+    Horse,
+    normalize_entry_date,
+    normalize_horse_number,
+    validate_entry_date,
+)
 
 REQUIRED_COLS = ["마명", "마종", "등록번호"]
-OPTIONAL_COLS = ["품종코드"]
+# 입사일: 비워두면 기준일과 무관하게 보유로 집계된다 (기존 보유마 최초 등록용).
+OPTIONAL_COLS = ["품종코드", "입사일"]
 
 
 class ImportValidationError(Exception):
@@ -35,6 +43,7 @@ class ImportRow:
     마번: Optional[str]
     품종코드: Optional[str]
     is_duplicate: bool
+    입사일: Optional[date] = None
     error: Optional[str] = None  # 있으면 등록 대상에서 제외 (미리보기에서 사유 표시)
 
     @property
@@ -83,12 +92,24 @@ def parse_excel(file_bytes: bytes, repository) -> list[ImportRow]:
         마종 = _clean(record.get("마종")) or ""
         raw_마번 = _clean(record.get("등록번호"))
         품종코드 = _clean(record.get("품종코드")) if "품종코드" in df.columns else None
+        raw_입사일 = _clean(record.get("입사일")) if "입사일" in df.columns else None
 
         # Horse 모델과 동일하게 미리 마번(등록번호)을 7자리 정규화
         마번 = normalize_horse_number(raw_마번)
 
         error: Optional[str] = None
-        if not 마명:
+        입사일: Optional[date] = None
+        if raw_입사일:
+            try:
+                # 엑셀 날짜 셀은 dtype=str로 읽으면 "2026-12-16 00:00:00" 형태가 된다
+                입사일 = normalize_entry_date(raw_입사일.replace(".", "-").replace("/", "-"))
+                validate_entry_date(입사일)
+            except ValueError as e:
+                error = str(e)
+
+        if error is not None:
+            pass
+        elif not 마명:
             error = "마명이 비어 있습니다."
         elif 마종 not in HORSE_SPECIES:
             error = f"유효하지 않은 마종입니다: {마종!r} (허용값: {', '.join(HORSE_SPECIES)})"
@@ -110,6 +131,7 @@ def parse_excel(file_bytes: bytes, repository) -> list[ImportRow]:
                 마번=마번,
                 품종코드=품종코드,
                 is_duplicate=is_dup,
+                입사일=입사일,
                 error=error,
             )
         )
@@ -122,7 +144,7 @@ def commit_rows(rows: list[ImportRow], repository) -> int:
     error가 있거나 중복인 행은 제외한다. 등록된 건수를 반환한다.
     """
     horses = [
-        Horse(마명=r.마명, 마종=r.마종, 마번=r.마번, 품종코드=r.품종코드)
+        Horse(마명=r.마명, 마종=r.마종, 마번=r.마번, 품종코드=r.품종코드, 입사일=r.입사일)
         for r in rows
         if r.will_register
     ]

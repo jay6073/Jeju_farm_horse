@@ -6,8 +6,10 @@
 - 상태가 '정상'이 아니면(폐사/매각/위탁종료/기타), 상태발생일자가 기준일보다
   "이후"일 때만 기준일 시점엔 아직 보유 중이었던 것으로 판정.
   (상태발생일자 당일 및 그 이후는 보유하지 않은 것으로 처리 — 퇴사/사망 당일부터 제외)
-- 참고: horses에 최초 등록일이 없어, 기준일이 그 말의 실제 등록일보다
-  과거라면 집계가 실제보다 많게 나올 수 있다 (알려진 한계, 감수하고 진행).
+- 입사일이 기준일보다 나중이면 기준일 시점엔 아직 보유하지 않은 것으로 판정.
+  위수탁마는 entrustment.farm_in_date, 그 외 마종은 horses.입사일을 쓴다.
+- 참고: horses.입사일이 비어 있는 기존 말은 기준일과 무관하게 보유로 집계된다.
+  과거 기준일 집계를 정확히 하려면 입사일을 채워야 한다.
 """
 from __future__ import annotations
 
@@ -37,12 +39,14 @@ def is_held_as_of(
 ) -> bool:
     """기준일에 말이 보유 중인지 판정한다."""
 
-    # 위수탁마의 입사일이 기준일보다 나중이면 아직 보유하지 않은 상태
-    if (
-        horse.마종 == "위수탁마"
-        and entrustment_in_date is not None
-        and as_of < entrustment_in_date
-    ):
+    # 입사일이 기준일보다 나중이면 아직 보유하지 않은 상태 (입사 당일부터 보유).
+    # 위수탁마는 위탁 계약의 입사일, 그 외 마종은 horses.입사일을 쓴다.
+    # 입사일이 없으면(기존 데이터) 이 검사를 건너뛴다.
+    if horse.마종 == "위수탁마":
+        in_date = _parse_date(entrustment_in_date)
+    else:
+        in_date = _parse_date(horse.입사일)
+    if in_date is not None and as_of < in_date:
         return False
 
     if horse.상태 == STATUS_NORMAL:
